@@ -76,3 +76,44 @@ def card_reader(record_id, amount, seconds, verdicts, actual_fraud, animate):
 </div>
 """
     )
+
+
+def bar_chart(bars, positive, negative):
+    """Diverging horizontal bars in plain HTML. bars: list of (label, value)."""
+    low = min(0.0, min(v for _, v in bars))
+    high = max(0.0, max(v for _, v in bars))
+    span = (high - low) or 1.0
+    zero = -low / span * 100
+    rows = "".join(
+        f'<div style="display:flex;align-items:center;gap:8px;height:25px;font-size:12px">'
+        f'<span style="width:118px;text-align:right;white-space:nowrap">{label}</span>'
+        f'<span style="position:relative;flex:1;height:16px">'
+        f'<span style="position:absolute;left:{zero:.2f}%;top:-5px;bottom:-5px;width:1px;background:#8A93AD"></span>'
+        f'<span style="position:absolute;top:0;height:16px;border-radius:2px;'
+        f'left:{(min(value, 0) - low) / span * 100:.2f}%;width:{abs(value) / span * 100:.2f}%;'
+        f'background:{positive if value >= 0 else negative}"></span></span>'
+        f'<span style="width:44px;font-variant-numeric:tabular-nums">{value:+.2f}</span></div>'
+        for label, value in bars
+    )
+    st.html(f"<div>{rows}</div>")
+
+
+def line_chart(series, marker):
+    """Line chart as an SVG image. series: list of (name, colour, [(x, y)]), both axes 0 to 1."""
+    width, height, left, bottom = 500, 320, 46, 56
+    x = lambda t: left + t * (width - left - 10)
+    y = lambda v: 10 + (1 - v) * (height - bottom - 10)
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
+             f'font-family="sans-serif" font-size="12" fill="#4A5270">']
+    for v in (0, .2, .4, .6, .8, 1):
+        parts.append(f'<path d="M{left} {y(v):.1f}H{width - 10}" stroke="#D3D9E6"/>'
+                     f'<text x="{left - 8}" y="{y(v) + 4:.1f}" text-anchor="end">{v:.0%}</text>'
+                     f'<text x="{x(v):.1f}" y="{height - 36}" text-anchor="middle">{v:.1f}</text>')
+    for i, (name, color, points) in enumerate(series):
+        line = " ".join(f"{x(t):.1f},{y(v):.1f}" for t, v in points)
+        start = left + i * 190
+        parts.append(f'<polyline points="{line}" fill="none" stroke="{color}" stroke-width="2.5"/>'
+                     f'<rect x="{start}" y="{height - 14}" width="14" height="4" fill="{color}"/>'
+                     f'<text x="{start + 20}" y="{height - 8}">{name}</text>')
+    parts.append(f'<path d="M{x(marker):.1f} 10V{y(0):.1f}" stroke="#141B34" stroke-dasharray="5 4"/></svg>')
+    st.image("".join(parts), width="stretch")

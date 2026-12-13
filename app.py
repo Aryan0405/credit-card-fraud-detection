@@ -2,18 +2,17 @@
 
 from pathlib import Path
 
-import altair as alt
 import joblib
 import numpy as np
 import pandas as pd
-import shap
 import streamlit as st
+import xgboost as xgb
 from sklearn.metrics import (
     average_precision_score, confusion_matrix, f1_score,
     precision_score, recall_score,
 )
 
-from ui import card_reader
+from ui import bar_chart, card_reader, line_chart
 
 st.set_page_config(page_title="Card Fraud Review", page_icon="💳", layout="wide")
 
@@ -50,8 +49,7 @@ def load_everything():
         n: pd.Series(m.predict_proba(X_for[n])[:, 1], index=X_test.index).reindex(preds.index)
         for n, m in models.items()
     }
-    explainers = {n: shap.TreeExplainer(m) for n, m in models.items()}
-    return X_for, preds, probas, explainers, float(bundle["threshold"])
+    return X_for, preds, probas, models, float(bundle["threshold"])
 
 
 @st.cache_data
@@ -84,7 +82,7 @@ def threshold_sweep(_probas, _y):
 
 
 with st.spinner("Loading models and 56,746 test transactions..."):
-    X_for, preds, probas, explainers, automl_threshold = load_everything()
+    X_for, preds, probas, models, automl_threshold = load_everything()
 y_test = preds["actual"]
 X = X_for[LEFT]
 
@@ -106,34 +104,17 @@ with st.sidebar:
 
 
 # ---------------- SHAP chart ----------------
+# XGBoost computes TreeSHAP natively, so neither shap nor matplotlib is needed
+# (some Windows Application Control policies block their compiled files).
 def shap_chart(name, record_id):
     row = X_for[name].loc[[record_id]]
-    exp = explainers[name](row)[0]
-    contrib = pd.Series(exp.values, index=row.columns)
+    values = models[name].get_booster().predict(xgb.DMatrix(row), pred_contribs=True)[0]
+    contrib = pd.Series(values[:-1], index=row.columns)  # last value is the baseline
     order = contrib.abs().sort_values(ascending=False).index
     top, rest = order[:8], order[8:]
-    data = pd.DataFrame({
-        "Feature": [f"{f} = {row.iloc[0][f]:,.2f}" for f in top] + [f"{len(rest)} other features"],
-        "Push": list(contrib[top]) + [contrib[rest].sum()],
-    })
-    data["Direction"] = np.where(data["Push"] >= 0, "Toward fraud", "Toward legit")
-    chart = (
-        alt.Chart(data)
-        .mark_bar(cornerRadius=3)
-        .encode(
-            x=alt.X("Push:Q", title="Push on the score"),
-            y=alt.Y("Feature:N", sort=list(data["Feature"]), title=None,
-                    axis=alt.Axis(labelLimit=200, labelOverlap=False)),
-            color=alt.Color(
-                "Direction:N",
-                scale=alt.Scale(domain=["Toward fraud", "Toward legit"], range=[RED, GREEN]),
-                legend=None,
-            ),
-            tooltip=["Feature", alt.Tooltip("Push:Q", format="+.2f")],
-        )
-        .properties(height=300)
-    )
-    st.altair_chart(chart, width="stretch")
+    bars = [(f"{f} = {row.iloc[0][f]:,.2f}", float(contrib[f])) for f in top]
+    bars.append((f"{len(rest)} other features", float(contrib[rest].sum())))
+    bar_chart(bars, RED, GREEN)
 
 
 # ---------------- views ----------------
@@ -252,19 +233,13 @@ def performance_view():
     st.subheader("What moving the threshold does")
     sweep = threshold_sweep(probas, y_test)
     for col, metric in zip(st.columns(2, gap="medium"), ("Precision", "Recall")):
-        lines = alt.Chart(sweep).mark_line(strokeWidth=2.5).encode(
-            x="Threshold:Q",
-            y=alt.Y(f"{metric}:Q", axis=alt.Axis(format="%"), scale=alt.Scale(domain=[0, 1])),
-            color=alt.Color(
-                "Model:N", scale=alt.Scale(domain=[LEFT, RIGHT], range=[BLUE, AMBER]),
-                legend=alt.Legend(orient="bottom", title=None),
-            ),
-            tooltip=["Model", "Threshold", alt.Tooltip(f"{metric}:Q", format=".1%")],
-        )
-        rule = alt.Chart(pd.DataFrame({"Threshold": [thresholds[LEFT]]})).mark_rule(
-            strokeDash=[5, 4]).encode(x="Threshold:Q")
-        col.markdown(f"**{metric}**")
-        col.altair_chart(lines + rule, width="stretch")
+        series = []
+        for name, color in ((LEFT, BLUE), (RIGHT, AMBER)):
+            part = sweep[sweep["Model"] == name]
+            series.append((name, color, list(zip(part["Threshold"], part[metric]))))
+        with col:
+            st.markdown(f"**{metric}**")
+            line_chart(series, thresholds[LEFT])
     st.caption("Dashed line: main model's current threshold. Computed on test data, so do not pick a threshold from it.")
 
     st.subheader("Against the logistic regression baseline")

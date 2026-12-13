@@ -2,37 +2,35 @@
 
 This analysis covers the main XGBoost model at the default 0.5 threshold (18 false positives, 23 false negatives on the 56,746-transaction test set). The FLAML-tuned model is not analysed here.
 
-All features (`V1`-`V28`) are anonymized PCA components with no disclosed real-world meaning, so "what does this feature mean" isn't answerable. What SHAP does let us answer is which anonymized components drove each decision, in which direction, and whether that matches the pattern the model learned from real fraud (Day 3: strongly negative `V14` is the dominant, consistent fraud signal).
-
-> **Data note.** Fraud probabilities and `f(x)` (log-odds) values below match the current `reports/fraud_predictions.csv`. The per-feature SHAP contributions (e.g. `V14` +4.71) were read from waterfalls generated before the model was retrained with cross-validated weight selection; probabilities moved by about 0.2 percentage points, so the contributions may differ slightly. Re-run `notebooks/04_failure_analysis.ipynb` to refresh them. The case indices and conclusions are unchanged.
+All features (`V1`-`V28`) are anonymized PCA components with no disclosed real-world meaning, so "what does this feature mean" isn't answerable. What SHAP does let us answer is which anonymized components drove each decision, in which direction, and whether that matches the pattern the model learned from real fraud (global SHAP analysis: strongly negative `V14` is the dominant, consistent fraud signal).
 
 ## False Positives
 
 ### Case 1 (index 172818, scored 0.815 by the main model, actually legit)
 
-- **What features pushed the model toward its (wrong) decision?** `V14 = -6.754` dominates (+4.71 SHAP), followed by `V4` (+1.02), `V10` (+0.81), and `V12` (+0.81). This is the same set of features, in the same direction, that drove every genuine fraud case reviewed in Day 3.
+- **What features pushed the model toward its (wrong) decision?** `V14 = -6.754` dominates (+4.71 SHAP), followed by `V4` (+1.02), `V10` (+0.81), and `V12` (+0.81). This is the same set of features, in the same direction, that drove the true-positive fraud cases reviewed in `notebooks/03_shap_explainability.ipynb`.
 - **Does the pattern make sense, or does it expose something the model doesn't understand?** It makes sense given what the model learned: this legit transaction's PCA profile statistically overlaps with real fraud. It's not a malfunction, it's a hard example where the anonymized feature space doesn't fully separate the two classes.
 - **What would you change?** Cross-check against the other models: the FLAML model scores this transaction 0.198 (below its 0.2222 cut-off) and logistic regression 0.254, so it is not inherently inseparable, and part of this false positive comes from the class-weighted main model. Whether new features (merchant category, device signals, transaction velocity) would help cannot be tested with this dataset.
 
 ### Case 2 (index 152102, scored 0.548 by the main model, actually legit)
 
 - **What features pushed the model toward its (wrong) decision?** `V4 = 4.382` dominates (+2.46), not `V14`; `V14` only contributes +0.35 here, far below its usual weight. `V12` (+0.92) and `V19` (+0.39) also contribute.
-- **Does the pattern make sense, or does it expose something the model doesn't understand?** This is a weak, borderline call: `f(x) = 0.193` sits barely above the decision boundary (54.8%, barely over 50%). The model isn't confidently wrong, it's uncertain, and the usual strongest signal (`V14`) barely shows up. This looks like model uncertainty, not a real pattern-based error.
+- **Does the pattern make sense, or does it expose something the model doesn't understand?** This is a weak, borderline call: `f(x) = 0.193` sits barely above the decision boundary (a risk score of 0.548, barely over 0.5). The model isn't confidently wrong, it's uncertain, and the usual strongest signal (`V14`) barely shows up. This looks like model uncertainty, not a real pattern-based error.
 - **What would you change?** This is exactly what a threshold adjustment fixes: raising the decision threshold slightly above 0.55 flips this specific prediction to legit without needing a different model or new features. The Streamlit threshold slider lets you test this directly.
 
 ## False Negatives
 
 ### Case 1 (index 240222, scored 0.311 by the main model, actually fraud)
 
-- **What features pushed the model toward its (wrong) decision?** `V14 = -4.252` pushes toward fraud strongly (+3.8), consistent with the usual pattern. But `V11 = -0.688` pulls back hard (-1.25), along with smaller negative contributions from `V10`, `V12`, `V21`, and `V16`. The net score (`f(x) = -0.796`, ≈31% predicted fraud probability) lands just below the 0.5 threshold.
-- **Does the pattern make sense, or does it expose something the model doesn't understand?** This is a near-miss, not a fundamental error. The fraud signal (`V14`) is present and correctly recognized; it's just outweighed by conflicting signal from `V11` and a handful of smaller features. 31% is close enough to the boundary that this reads as model uncertainty, not confident wrongness.
+- **What features pushed the model toward its (wrong) decision?** `V14 = -4.252` pushes toward fraud strongly (+3.8), consistent with the usual pattern, and `V4 = 4.617` adds to it (+1.65). But `V11 = -0.688` pulls back hard (-1.25), along with smaller negative contributions from `V10`, `V12`, `V21`, and `V16`. The net score (`f(x) = -0.796`, a risk score of about 0.31) lands just below the 0.5 threshold.
+- **Does the pattern make sense, or does it expose something the model doesn't understand?** This is a near-miss, not a fundamental error. The fraud signal (`V14`) is present and correctly recognized; but `V11` and a handful of smaller features, on top of the model's low baseline, keep the score under the threshold. 0.31 is close enough to the boundary that this reads as model uncertainty, not confident wrongness.
 - **What would you change?** Lowering the decision threshold to 0.31 or below would catch this case (and similar near-misses), at the cost of more false positives elsewhere: the core precision/recall trade-off the Streamlit slider makes visible.
 
 ### Case 2 (index 249239, scored 0.0006 by the main model, actually fraud)
 
-- **What features pushed the model toward its (wrong) decision?** `V14 = 0.985` pushes *away* from fraud (-1.5) here, the opposite sign from every other case reviewed (Day 3's true positives, both FP cases above, and FN Case 1 all had strongly negative `V14` driving toward fraud). `V12` (-0.63) and `V4` (-0.37) also push away from fraud, more weakly.
-- **Does the pattern make sense, or does it expose something the model doesn't understand?** No, this genuinely exposes a gap. The model has effectively learned "fraud looks like strongly negative `V14`," and this fraud case doesn't fit that pattern at all. It's confidently wrong (predicted fraud probability ≈0.06%, `f(x) = -7.37`) because it doesn't resemble the fraud examples the model was trained on.
-- **What would you change?** This isn't a threshold problem: no reasonable threshold shift flips a <0.1% prediction. It would need either more training examples of this atypical fraud pattern, or additional features capturing whatever makes this transaction fraudulent beyond what `V1`-`V28` encode.
+- **What features pushed the model toward its (wrong) decision?** `V14 = 0.985` pushes *away* from fraud (-1.5) here, the opposite sign from every other case reviewed (the true positives in notebook 03, both FP cases above, and FN Case 1 all had strongly negative `V14` driving toward fraud). `V12` (-0.63) and `V4` (-0.37) also push away from fraud, more weakly.
+- **Does the pattern make sense, or does it expose something the model doesn't understand?** No, this genuinely exposes a gap. The model has effectively learned "fraud looks like strongly negative `V14`," and this fraud case doesn't fit that pattern at all. It's confidently wrong (risk score about 0.0006, `f(x) = -7.37`) because it doesn't resemble the fraud examples the model was trained on.
+- **What would you change?** This isn't a threshold problem: no reasonable threshold shift flips a score below 0.001. It would need either more training examples of this atypical fraud pattern, or additional features capturing whatever makes this transaction fraudulent beyond what `V1`-`V28` encode.
 
 ## Overall Trade-off
 

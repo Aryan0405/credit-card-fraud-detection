@@ -37,7 +37,13 @@ Full case-by-case breakdown with SHAP evidence for each: [reports/failure_analys
 
 ## Demo app
 
-`app.py` is a Streamlit app that compares XGBoost (main) and the FLAML-tuned XGBoost side by side. Pick a case type (caught fraud, missed fraud, false alarm, correct legit) and a transaction to see each model's fraud probability, verdict, test-set precision/recall/F1/PR-AUC, confusion counts and a SHAP waterfall. Use one shared threshold slider, or each model's own threshold.
+`app.py` is a Streamlit app comparing XGBoost (main) and the FLAML-tuned XGBoost side by side. It has three views:
+
+- **Review:** pick a test transaction from a filtered, sortable list. A card swipes through a reader and shows both models' verdicts, followed by per-feature SHAP contributions.
+- **Performance:** precision, recall, F1, PR-AUC, confusion counts, threshold curves and the benchmark table.
+- **Failure analysis:** the written analysis, with buttons that open each reviewed case.
+
+The app computes SHAP values with XGBoost's built-in TreeSHAP (`pred_contribs=True`), so it does not need the `shap` or `matplotlib` packages. The notebooks still do. `ui.py` holds the presentation code.
 
 ## Setup
 
@@ -72,6 +78,7 @@ streamlit run app.py
 - `reports/failure_analysis.md`: written failure analysis
 - `reports/flaml_xgb_fraud.log`: FLAML search log (improving trials only)
 - `app.py`: Streamlit comparison app
+- `ui.py`: card reader and charts (HTML, CSS and SVG)
 
 ## Limitations
 
